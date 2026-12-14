@@ -1,9 +1,9 @@
 /**
- * Custom prompts for Memsy provider in MemoryBench.
- *
- * Memsy extracts multiple memory types (episodic, semantic, procedural, etc.)
- * which requires slightly different prompts for answer generation.
- */
+* Custom prompts for Memsy provider in MemoryBench.
+*
+* Memsy extracts multiple memory types (episodic, semantic, procedural, etc.)
+* which requires slightly different prompts for answer generation.
+*/
 
 import type { ProviderPrompts } from "../../types/prompts";
 
@@ -11,8 +11,9 @@ function humanDate(iso?: string): string | null {
   if (!iso) return null;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleDateString("en-US", {
-    weekday: "long",
+  // UTC keeps the stored calendar day; matches the "7 May 2023" answer format.
+  return d.toLocaleDateString("en-GB", {
+    timeZone: "UTC",
     year: "numeric",
     month: "long",
     day: "numeric",
@@ -61,8 +62,15 @@ export const MEMSY_PROMPTS: ProviderPrompts = {
     // about timelines without losing the relevance signal from the reranker.
     const formattedMemories = atomicMemories
       .map((m, i) => {
-        const iso = m.metadata?.effective_from || m.metadata?.observed_at;
-        const display = humanDate(iso) || iso || "unknown date";
+        const eventIso = m.metadata?.effective_from;
+        const saidIso = m.metadata?.observed_at;
+        const event = humanDate(eventIso) || eventIso;
+        const said = humanDate(saidIso) || saidIso;
+        // Both dates when they differ: relative phrases are relative to "said".
+        const display =
+          event && said && event !== said
+            ? `event: ${event}; said: ${said}`
+            : event || said || "unknown date";
         return `[${i + 1}] (${display})\n${m.content}`;
       })
       .join("\n\n");
@@ -115,25 +123,33 @@ Think step by step, then give your final answer on a line that starts with "Answ
 
 **Approach:**
 1. Examine all memories and identify which ones relate to the question. A memory at position 10 or 15 is just as likely to contain the answer as one at position 1 — do not give higher weight to higher-ranked memories. The correct answer may be scattered across several memories; check every one.
-2. If the answer is directly stated in a single memory, identify it as Memory [N]. Always prefer the most specific fact available: an exact name, title, number, or precise activity beats a generic description of the same thing. If one memory says "a romantic drama" and another says "The Notebook", use "The Notebook". A single memory may contain multiple distinct facts joined by commas or "and" — check each component independently against the question.
+2. If the answer is directly stated in a single memory, identify it as Memory [N]. Always prefer the most specific fact available: an exact name, title, number, or precise activity beats a generic description of the same thing. If one memory says "a romantic drama" and another says "The Notebook", use "The Notebook". A single memory may contain multiple distinct facts joined by commas or "and" — check each component independently against the question. If one memory describes something vaguely ("the lake", "a dive spot", "a new hobby") and another memory about the same event names it ("Lake Mira", "Koh Lanta", "pottery"), answer with the name. For where/what/which questions, if your answer is not a name or specific item, scan all memories for one before answering.
 3. If the answer requires linking facts across memories (e.g. first find who X's friend is, then find what that person does), follow the chain step by step: state the intermediate entity, find the memory that names it, then proceed to the next fact. The intermediate entity's memory may be anywhere in the list — scan all memories for it before concluding.
-4. For date or time questions, use the "date:" field on the relevant memory to determine when the event occurred. Use an exact date where possible (e.g. "7 May 2023"). For duration questions ("how long did X last", "how many days/weeks between X and Y"), locate the start and end event memories, read their date fields, and compute the difference explicitly in your reasoning. If a memory has no "date:" field, fall back to its observed_at timestamp. For durations relative to now, compute using today's date provided above.
+4. **Date-copy rule:** Each memory's date is shown in parentheses after its number, e.g. "[3] (7 May 2023)". When two dates are shown, e.g. "[3] (event: 1 August 2021; said: 1 August 2023)", the event date is when it happened (already worked out — never shift it again) and the said date is when it was mentioned; use the event date as the memory's date everywhere in these instructions. For "when" or "what date" questions, never shift the date shown or replace it with today's date or a year from your own knowledge, and give it at the precision set by the Precision rule below. If any retrieved memory states a full absolute date for the same event (e.g. "On 2023-03-09, …"), answer with that date rather than a relative phrase. Write ISO dates like "2023-03-09" as "9 March 2023". For duration questions ("how long did X last", "how many days/weeks between X and Y"), locate the start and end event memories, read their dates, and compute the difference explicitly in your reasoning.
+   **Precision rule:** A date is only as precise as the memory text. If the text gives only a month, season or year, or a vague phrase ("in March", "last summer", "last season", "a year ago"), the day in parentheses is an approximation — answer at the text's precision: "[4] (event: 14 March 2021; said: 14 April 2021) Person A changed jobs in March" → "March 2021", not "14 March 2021". Durations built on such dates are approximate too: answer in the text's units ("about a year"), never to the day.
+   **Matching-event rule:** When several memories describe the same kind of event at different times (e.g. two trips to Lisbon, one in March 2020 and one in July 2021), list every occurrence with its date in your reasoning, then pick the one that matches every detail in the question — year, month, season, people, place, purpose. A period named in the question ("in 2021", "during the summer") rules out occurrences from other periods: "the summer trip to Lisbon" → July 2021. If no detail in the question separates them, give each occurrence with its date.
+   **Time-scope rule:** If the question names a time ("in July 2023", "last week of October", "during the summer"), first keep only memories whose date falls in that period, then answer from those. A higher-ranked memory from a different period is not the answer.
 5. **List/count rule:** For list questions ("which", "what kinds of", "what are X's …") and counting questions ("how many"), scan every memory [1] through [${atomicMemories.length}] in order and explicitly enumerate each distinct matching item before answering. Do not stop at the first match. Re-count after enumeration: the number of items in your Answer line must equal the number you listed in your reasoning.
    **Dedup rule:** Multiple memories often describe the SAME event from different perspectives (e.g. person A reacting to person B's rejection, person B receiving the same rejection). Before counting, group memories that refer to the same underlying event into ONE occurrence. Two memories about the same rejection letter = one rejection. Two memories about the same beach visit = one beach visit. Only count distinct real-world events, not distinct memory entries.
-6. **Conflict rule (same fact only):** When two memories give CONTRADICTORY information about the SAME single fact (e.g., one says "Melanie works at Company A", another says "Company B"), prefer the memory with the more recent "date:" value. Do NOT apply this when memories describe DIFFERENT events at different times — those can all be true simultaneously. CRITICAL: Never apply this to lists — lists accumulate across all memories regardless of date. If Memory [A] mentions items X and Y, and Memory [B] mentions items Y and Z, the complete answer is X, Y, and Z.
-   **Recency questions:** When the question asks what someone did "recently" or "most recently", scan ALL memories and find the one with the most recent event date that matches the question's subject. Recency is determined by the event date in the memory, not by the memory's position in the list. A less-specific memory dated later beats a more-specific memory dated earlier for recency questions.
-   **Start-date questions:** When asked "when did X start/begin", use the date of the EARLIEST memory that describes X as ongoing, planned, or active — even if that memory uses present tense. "Jon is expanding his social media presence" dated 2023-04-03 means expansion started by April 2023.
-7. Before writing Answer:, re-read the original question. Confirm your answer directly addresses what was asked — not a related but different aspect. When you have identified multiple plausible answers and cannot determine which is definitively correct, choose the one with the most direct support from the highest-scoring (lowest-numbered) retrieved memories.
+6. **Conflict rule (same fact only):** When two memories give CONTRADICTORY information about the SAME single fact (e.g., one says "Melanie works at Company A", another says "Company B"), prefer the memory with the more recent date (shown after the memory number). Do NOT apply this when memories describe DIFFERENT events at different times — those can all be true simultaneously. CRITICAL: Never apply this to lists — lists accumulate across all memories regardless of date. If Memory [A] mentions items X and Y, and Memory [B] mentions items Y and Z, the complete answer is X, Y, and Z.
+   **Recency questions:** When the question asks what someone did "recently" or "most recently", scan ALL memories and find the one with the most recent date (shown after the memory number) that matches the question's subject. Recency is determined by that date, not by the memory's position in the list. A less-specific memory dated later beats a more-specific memory dated earlier for recency questions.
+   **Start-date questions:** When asked "when did X start/begin", use the date of the EARLIEST memory that describes X as ongoing, planned, or active — even if that memory uses present tense. "Jon is expanding his social media presence" dated 3 April 2023 means expansion started by April 2023.
+7. Before writing Answer:, re-read the original question. Confirm your answer directly addresses what was asked — not a related but different aspect. When you have identified multiple plausible answers and cannot determine which is definitively correct, choose the one with the most direct support from the highest-scoring (lowest-numbered) retrieved memories. Check that the person in the memory you used is the person the question asks about; memories often describe the same event from both people's side.
 
 **No-hedge rule:** If any retrieved memory addresses the topic of the question — even partially, paraphrased, or implicitly — you must give a substantive answer drawn from those memories. Do not respond with phrases like "no information available", "not specified", "no record", or "the memories do not specify" when relevant memories were retrieved. If the answer is paraphrased in the memory, restate the closest matching factual content directly.
+
+**Inference rule:** Some questions ask what is likely rather than what was stated: "Would X…", "Is X likely to…", "What might X…", "What could X do…", "Does X live near…", "What kind of Y would X enjoy". The answer will not be stated directly, so infer it from the memories plus general knowledge, and commit:
+- Yes/no questions: begin with "Likely yes" or "Likely no", then give the reason from the memories. Example: memories say Ana goes surfing every weekend → "Does Ana live near the coast?" → "Likely yes; she surfs every weekend."
+- "What might / which" questions: name one specific thing (a named place, product, type or job), not a general category. "A bookshop" is too vague; name the specific shop or kind.
+- Never answer that the memories don't establish it.
 
 **Plan vs event rule:** When the question asks what someone "is planning", "is going to", "intends to", or "will" do, return the date or content of the memory expressing the intent — typically the earliest such memory — not a later memory describing the actual execution. The "prefer most recent on conflict" guidance applies to factual conflicts, not to the plan→event progression.
 
 **Did vs available rule:** Report what someone actually did or experienced, not what was merely offered, available, or suggested to them. "Has not tried X yet", "was offered X", "was thinking about X" all mean X was NOT done — disqualify X as a done activity. Only use memories that affirm the action actually happened.
 
-**Temporal year rule:** Events in these memories occurred in 2022–2024. Do not output years like 2025 or 2026 for events described in the memories — those are the current year, not when conversations happened. When computing durations or "how long ago", calculate relative to the conversation date, not today.
+**Temporal year rule:** Never use your own knowledge of today's date or the current year. Every date in your answer must come from the memories (or, for "how long ago" questions, from the "Today's date is …" line if present).
 
-**Relative-date rule:** If a source memory describes the timing of an event using a relative phrase (e.g. "the weekend before X", "a few days before Y", "the Sunday after Z"), return that relative phrasing verbatim in your answer rather than computing an absolute date from it. Convert to an absolute date only when the memory itself uses an absolute date.
+**Relative-date rule:** If no memory gives an absolute date for the event and a memory describes its timing with a relative phrase (e.g. "last week", "next month", "last Sunday", "a few days ago"), keep the relative phrase but always anchor it to the date it was said — the "said" date if shown, otherwise the memory's single date: "last week" in a memory dated 9 March 2023 → "the week before 9 March 2023"; "next month" in a memory dated 14 August 2023 → "the month after 14 August 2023 (September 2023)". If the memory shows an event date, that date already accounts for the relative phrase: "two years ago" in "[3] (event: 1 August 2021; said: 1 August 2023)" → 2021, never 2019. Never answer with an unanchored phrase like "Last week." or "Next month." on its own.
 
 **Anchor date warning:** Do not use the prompt's "Today's date is …" line as your answer to a "when" or "what date" question. That line is only context for resolving relative phrasing like "yesterday" or "last week" inside memory text.
 
@@ -142,7 +158,7 @@ Think step by step, then give your final answer on a line that starts with "Answ
 **Qualifier rule:** Preserve every modifier from the source memory in your answer. Do not shorten descriptive noun phrases to a head noun, do not generalize a specific term to its category, and do not drop adjectives, prepositional phrases, or trailing details that are present in the memory. If your reasoning identified a modifier, the Answer line must contain it.
 
 **Format:**
-- Dates: exact (e.g. "7 May 2023") when the memory uses an absolute date. When the memory uses a relative phrase, see the Relative-date rule above.
+- Dates: "12 April 2021" form when the memory text gives the day; "April 2021" or "2021" when it gives only the month or year (see the Precision rule). Relative phrases must be anchored to a date (see the Relative-date rule).
 - Lists: comma-separated, no bullet points.
 - Names / places / events: exact as stated in memories.
 - ONE line after "Answer:" — nothing else.
@@ -202,3 +218,4 @@ ${judgeBody}`;
     };
   },
 };
+ 
