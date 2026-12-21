@@ -39,6 +39,16 @@ cp .env.example .env
 
 Get your Memsy API key at **[app.memsy.io](https://app.memsy.io) → Settings → API Keys**.
 
+**Against a local memsy-core**, start core with a Cohere key and a 5-second rerank timeout. Core's default (0.5 s) is tuned for live traffic; under benchmark load reranking times out and search silently falls back to unreranked results. The adapter refuses those: a search that comes back unreranked is retried once after 35 seconds (core turns reranking off for 30 seconds after repeated timeouts). If that also fails, the run stops with `Search returned without reranking twice`; resume it with the same `RUN_ID`.
+
+```bash
+COHERE_API_KEY=<key> MEMSY_RERANK_TIMEOUT_SECS=5 uv run uvicorn memsy.http.api:app --port 8003
+```
+
+The answering and judge models default to `gpt-6-luna`; override with `ANSWER_MODEL=… JUDGE_MODEL=… ./run.sh 5`.
+
+The adapter has tests that need no API keys. After `./setup.sh`: `bun test ./tests/`.
+
 For the full guide — configuration options, troubleshooting, manual commands — see [BENCHMARKING.md](BENCHMARKING.md).
 
 ## Repo layout
@@ -48,12 +58,11 @@ benchmark/
 ├── adapter/          # Memsy provider for MemoryBench (index.ts, prompts.ts)
 ├── patches/          # Patches applied to MemoryBench at setup time
 ├── results/          # Saved benchmark runs and history
+├── tests/            # Adapter tests (bun test ./tests/)
+├── memorybench/      # Cloned by setup.sh (gitignored — not committed)
 ├── setup.sh          # One-time setup script
 ├── run.sh            # Benchmark runner with result logging
-├── update_patches.sh # Regenerates patches/ from a working memorybench/ checkout
 └── BENCHMARKING.md   # Full how-to guide
-
-memorybench/          # Cloned by setup.sh (gitignored — not committed)
 ```
 
 ## How it works

@@ -20,11 +20,18 @@ NC='\033[0m' # No Color
 
 # Configuration
 REPO_URL="https://github.com/supermemoryai/memorybench"
+# Pinned: the patches in patches/ are written against this commit, and upstream
+# has since rewritten the files they touch. Move the pin only together with the
+# patches, and record the change in the run report.
+MEMORYBENCH_COMMIT="94e2af54b661d90e77dddbd8fa4fa5b28c07a24e"
 TARGET_DIR="memorybench"
 
 # Detect script location to find adapter source
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ADAPTER_SRC="$SCRIPT_DIR/adapter"
+
+# Clone next to this script (where run.sh looks), whatever folder it's run from.
+cd "$SCRIPT_DIR"
 PROVIDER_DEST="$TARGET_DIR/src/providers/memsy"
 
 echo -e "${BLUE}🚀 Setting up MemoryBench for Memsy...${NC}"
@@ -68,10 +75,21 @@ echo -e "   ✅ Adapter source found"
 # =============================================================================
 
 if [ -d "$TARGET_DIR" ]; then
+    # Without the .git check, git would answer for the repo around the clone.
+    FOUND_COMMIT=""
+    if [ -e "$TARGET_DIR/.git" ]; then
+        FOUND_COMMIT="$(git -C "$TARGET_DIR" rev-parse --verify -q HEAD 2>/dev/null || true)"
+    fi
+    if [ "$FOUND_COMMIT" != "$MEMORYBENCH_COMMIT" ]; then
+        echo -e "${RED}❌ Error: $SCRIPT_DIR/$TARGET_DIR is at ${FOUND_COMMIT:-an unknown commit}, not the pinned $MEMORYBENCH_COMMIT.${NC}"
+        echo "   Move it aside and run setup again. Your past runs are in its data/runs."
+        exit 1
+    fi
     echo -e "${YELLOW}⚠️  MemoryBench directory exists. Updating adapter files only...${NC}"
 else
     echo -e "${BLUE}📦 Cloning MemoryBench...${NC}"
-    git clone --depth 1 "$REPO_URL" "$TARGET_DIR"
+    git init -q "$TARGET_DIR"
+    (cd "$TARGET_DIR" && git fetch -q --depth 1 "$REPO_URL" "$MEMORYBENCH_COMMIT" && git checkout -q FETCH_HEAD)
 fi
 
 # =============================================================================
@@ -235,6 +253,30 @@ if [ -f "$PATCH_LOCOMO" ]; then
     fi
 fi
 
+# 5. Exclude LoCoMo's adversarial (category 5, unanswerable) questions. Every
+#    reported score is on the remaining 1,540.
+PATCH_ADV="$SCRIPT_DIR/patches/exclude-adversarial.patch"
+if [ -f "$PATCH_ADV" ]; then
+    if ! grep -q "adversarial (unanswerable) excluded" "$TARGET_DIR/src/benchmarks/locomo/index.ts" 2>/dev/null; then
+        (cd "$TARGET_DIR" && git apply "$PATCH_ADV") || { echo -e "${RED}❌ Failed to apply exclude-adversarial.patch${NC}"; exit 1; }
+        echo -e "   ✅ Applied exclude-adversarial.patch"
+    else
+        echo -e "   ✅ exclude-adversarial.patch already applied"
+    fi
+fi
+
+# 6. Add gpt-6-luna to memorybench's model list (the UI's model dropdown and the
+#    no-temperature settings for this reasoning model).
+PATCH_LUNA="$SCRIPT_DIR/patches/gpt-6-luna-model.patch"
+if [ -f "$PATCH_LUNA" ]; then
+    if ! grep -q '"gpt-6-luna"' "$TARGET_DIR/src/utils/models.ts" 2>/dev/null; then
+        (cd "$TARGET_DIR" && git apply "$PATCH_LUNA") || { echo -e "${RED}❌ Failed to apply gpt-6-luna-model.patch${NC}"; exit 1; }
+        echo -e "   ✅ Applied gpt-6-luna-model.patch"
+    else
+        echo -e "   ✅ gpt-6-luna-model.patch already applied"
+    fi
+fi
+
 # =============================================================================
 # Install Dependencies
 # =============================================================================
@@ -252,9 +294,9 @@ echo ""
 echo -e "Next steps:"
 echo -e "  1. Ensure your .env has:  ${BLUE}MEMSY_API_KEY=<your key>  OPENAI_API_KEY=<your key>${NC}"
 echo -e "     (Get your Memsy API key at https://app.memsy.io)"
-echo -e "  2. Run benchmark:         ${BLUE}./benchmark/run.sh [LIMIT] [WAIT_SECS] [SHOW_PASSED]${NC}"
+echo -e "  2. Run benchmark:         ${BLUE}./run.sh [LIMIT] [WAIT_SECS] [SHOW_PASSED]${NC}"
 echo -e "     Examples:"
-echo -e "       ${BLUE}./benchmark/run.sh 5${NC}          # 5 questions (random sampling)"
-echo -e "       ${BLUE}./benchmark/run.sh 7 10${NC}       # 7 questions, wait 10s for indexing"
-echo -e "       ${BLUE}./benchmark/run.sh 1 2 true${NC}   # 1 question, wait 2s, show passed scenarios"
+echo -e "       ${BLUE}./run.sh 5${NC}          # 5 questions (random sampling)"
+echo -e "       ${BLUE}./run.sh 7 10${NC}       # 7 questions, wait 10s for indexing"
+echo -e "       ${BLUE}./run.sh 1 2 true${NC}   # 1 question, wait 2s, show passed scenarios"
 echo ""

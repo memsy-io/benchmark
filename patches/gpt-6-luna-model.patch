@@ -1,0 +1,20 @@
+diff --git a/src/utils/models.ts b/src/utils/models.ts
+index b29ac80..75300ec 100644
+--- a/src/utils/models.ts
++++ b/src/utils/models.ts
+@@ -57,6 +57,15 @@ export const MODEL_CONFIGS: Record<string, ModelConfig> = {
+   },
+ 
+   // OpenAI - Reasoning models (NO temperature support)
++  "gpt-6-luna": {
++    id: "gpt-6-luna",
++    provider: "openai",
++    displayName: "GPT-6 Luna",
++    supportsTemperature: false,
++    defaultTemperature: 1,
++    maxTokensParam: "max_completion_tokens",
++    defaultMaxTokens: 1000,
++  },
+   "gpt-5": {
+     id: "gpt-5",
+     provider: "openai",

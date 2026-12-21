@@ -15,10 +15,10 @@ OPENAI_API_KEY=sk-your-openai-key-here
 EOF
 
 # 2. Setup MemoryBench (one-time)
-./benchmark/setup.sh
+./setup.sh
 
 # 3. Run benchmark
-./benchmark/run.sh 5
+./run.sh 5
 ```
 
 Get your Memsy API key at **https://app.memsy.io → Settings → API Keys**.
@@ -34,11 +34,11 @@ Get your Memsy API key at **https://app.memsy.io → Settings → API Keys**.
 
 1. **Setup Environment**:
    - Ensure `.env` file exists with MEMSY_API_KEY, MEMSY_API_URL, and OPENAI_API_KEY
-   - Run setup script: `./benchmark/setup.sh`
+   - Run setup script: `./setup.sh`
 
 2. **Run Benchmarks**:
-   - Smoke test: `./benchmark/run.sh 1`
-   - Standard test: `./benchmark/run.sh 5`
+   - Smoke test: `./run.sh 1`
+   - Standard test: `./run.sh 5`
 
 3. **Report**: Summarize the results (Hit@K, MRR, Latency) from the output.
 ```
@@ -77,12 +77,12 @@ EOF
 Run the setup script to clone and configure MemoryBench:
 
 ```bash
-./benchmark/setup.sh
+./setup.sh
 ```
 
 This script:
 1. Clones the [memorybench](https://github.com/supermemoryai/memorybench) repo
-2. Copies the Memsy adapter (`benchmark/adapter/`) into it
+2. Copies the Memsy adapter (`adapter/`) into it
 3. Patches the provider registration and config to wire up your API key
 4. Installs npm dependencies via bun
 
@@ -92,19 +92,19 @@ Use the wrapper script to run benchmarks and automatically log results:
 
 ```bash
 # Smoke test (1 question)
-./benchmark/run.sh 1
+./run.sh 1
 
 # Standard benchmark (5 questions)
-./benchmark/run.sh 5
+./run.sh 5
 
 # Full benchmark (10+ questions)
-./benchmark/run.sh 10
+./run.sh 10
 
 # With custom wait time for search index (20 seconds)
-./benchmark/run.sh 5 20
+./run.sh 5 20
 
 # Show passed scenarios in addition to failures
-./benchmark/run.sh 5 10 true
+./run.sh 5 10 true
 ```
 
 **Arguments:**
@@ -145,7 +145,7 @@ MEMSY_API_URL=https://api.memsy.io/v1 MEMSY_API_KEY=your-key \
 | Flag | Description |
 |------|-------------|
 | `-p, --provider` | Provider name (memsy, supermemory, mem0, zep) |
-| `-b, --benchmark` | Dataset (locomo, longmemeval, convomem) |
+| `-b, --benchmark` | Dataset (locomo, longmemeval). convomem is not supported: its sessions have no dates, and the adapter stops rather than invent them |
 | `-l, --limit` | Limit number of questions |
 | `-j, --judge` | Judge model (gpt-4o, gpt-4.1-mini, etc.) |
 | `--force` | Restart from scratch (ignore checkpoint) |
@@ -203,10 +203,27 @@ curl -H "Authorization: Bearer $MEMSY_API_KEY" https://api.memsy.io/v1/health
 
 If the MemoryBench clone gets into a bad state:
 
+Your past runs are in `memorybench/data/runs`, so move the folder aside instead of deleting it if you want to keep them.
+
 ```bash
-rm -rf memorybench
-./benchmark/setup.sh
+mv memorybench memorybench-old
+./setup.sh
 ```
+
+---
+
+### Changing a patch
+
+`setup.sh` applies the patches in order, and some touch the same files, so add a new patch instead of regenerating an old one:
+
+```bash
+cd memorybench
+git add -A                                  # everything setup.sh applied
+# ...edit the files you need...
+git diff > ../patches/my-change.patch       # only your edits
+```
+
+Then add a step for it at the end of the "Apply Custom Patches" section in `setup.sh`.
 
 ---
 
@@ -219,6 +236,10 @@ benchmark/
 │   └── prompts.ts
 ├── patches/              # Custom patches for MemoryBench
 ├── results/              # Saved benchmark results
+├── tests/                # Adapter tests (bun test ./tests/)
+├── memorybench/          # Cloned by setup.sh (gitignored — not committed)
+│   └── src/providers/memsy/  # Injected adapter
+├── .env                  # Your API keys (never commit this)
 ├── BENCHMARKING.md       # This file
 ├── README.md             # Repo overview and quick start
 ├── LICENSE               # MIT
@@ -226,11 +247,5 @@ benchmark/
 ├── CONTRIBUTING.md       # How to contribute
 ├── .env.example          # Environment variable template
 ├── run.sh                # Benchmark runner with logging
-├── setup.sh              # One-time setup script
-└── update_patches.sh     # Regenerates patches/ from memorybench/
-
-memorybench/              # Cloned by setup.sh (gitignored — not committed)
-└── src/providers/memsy/  # Injected adapter
-
-.env                      # Your API keys (never commit this)
+└── setup.sh              # One-time setup script
 ```

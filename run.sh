@@ -3,7 +3,7 @@
 # =============================================================================
 # MemoryBench Runner Script for Memsy
 #
-# Usage: ./benchmark/run.sh [LIMIT] [WAIT_FOR_SEARCH] [SHOW_PASSED]
+# Usage: ./run.sh [LIMIT] [WAIT_FOR_SEARCH] [SHOW_PASSED]
 #   LIMIT: Number of questions to run (default: 5)
 #   WAIT_FOR_SEARCH: Seconds to wait for search index (default: 10)
 #   SHOW_PASSED: Show passed scenarios (true/false, default: false)
@@ -29,10 +29,10 @@ NC='\033[0m' # No Color
 
 # Detect script location
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-# Change to project root
-cd "$PROJECT_ROOT"
+# Work from this repo's folder: setup.sh clones memorybench/ here, and .env,
+# benchmark_logs/ and BENCHMARK_HISTORY.md live here too.
+cd "$SCRIPT_DIR"
 
 # =============================================================================
 # Load Environment
@@ -120,11 +120,16 @@ echo -e "   User:   $USER"
 # Initialize History File
 # =============================================================================
 
+# A history from before the model columns keeps its own table.
+if [ -f "$LOG_FILE" ] && ! grep -q "| Answer model | Judge |" "$LOG_FILE"; then
+    mv "$LOG_FILE" "${LOG_FILE%.md}_before_${SAFE_TIMESTAMP}.md"
+fi
+
 if [ ! -f "$LOG_FILE" ]; then
     echo "# Benchmark History" > "$LOG_FILE"
     echo "" >> "$LOG_FILE"
-    echo "| Date | User | Branch | Commit | Limit | Acc | Hit@10 | Prec | Rec | F1 | MRR | NDCG | Latency | Log |" >> "$LOG_FILE"
-    echo "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |" >> "$LOG_FILE"
+    echo "| Date | User | Branch | Commit | Limit | Answer model | Judge | Acc | Hit@10 | Prec | Rec | F1 | MRR | NDCG | Latency | Log |" >> "$LOG_FILE"
+    echo "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |" >> "$LOG_FILE"
 fi
 
 # =============================================================================
@@ -140,6 +145,12 @@ echo ""
 echo -e "${BLUE}🚀 Running MemoryBench (Limit: $LIMIT questions, round-robin, Wait: ${WAIT_FOR_SEARCH}s, Show Passed: ${SHOW_PASSED})...${NC}"
 echo ""
 
+# Answering model and judge. Override either with ANSWER_MODEL=... / JUDGE_MODEL=...;
+# a run report is only comparable to runs with the same pair.
+ANSWER_MODEL="${ANSWER_MODEL:-gpt-6-luna}"
+JUDGE_MODEL="${JUDGE_MODEL:-gpt-6-luna}"
+echo -e "${BLUE}   Answering model: $ANSWER_MODEL · Judge: $JUDGE_MODEL${NC}"
+
 # Unique run ID per run so each run is fresh (new question, full ingest). Override with RUN_ID=... to resume.
 RUN_ID="${RUN_ID:-memsy-run-$(date +%s)}"
 
@@ -147,8 +158,8 @@ RUN_ID="${RUN_ID:-memsy-run-$(date +%s)}"
 BUN_CMD="cd $TARGET_DIR && MEMSY_API_URL=\"$MEMSY_URL\" MEMSY_API_KEY=\"$MEMSY_API_KEY\" bun run src/index.ts run \
     --provider memsy \
     --benchmark locomo \
-    --judge gpt-4.1-mini \
-    --answering-model gpt-4.1-mini \
+    --judge \"$JUDGE_MODEL\" \
+    --answering-model \"$ANSWER_MODEL\" \
     --run-id \"$RUN_ID\" \
     --wait-for-search \"$WAIT_FOR_SEARCH\" \
     --limit-round-robin \"$LIMIT\""
@@ -160,6 +171,7 @@ fi
 
 # Run and capture output
 OUTPUT=$(eval "$BUN_CMD 2>&1")
+RUN_EXIT=$?
 
 # =============================================================================
 # Extract Metrics
@@ -180,6 +192,24 @@ F1=$(echo "$RETRIEVAL_BLOCK" | grep "F1:" | awk '{print $2}')
 MRR=$(echo "$RETRIEVAL_BLOCK" | grep "MRR:" | awk '{print $2}')
 NDCG=$(echo "$RETRIEVAL_BLOCK" | grep "NDCG:" | awk '{print $2}')
 
+# =============================================================================
+# Save Full Log
+# =============================================================================
+
+mkdir -p "$LOGS_DIR"
+LOG_FILENAME="$LOGS_DIR/benchmark_${SAFE_TIMESTAMP}.txt"
+echo "$OUTPUT" > "$LOG_FILENAME"
+
+# memorybench exits 0 even when a run fails, so a missing score also means failure.
+if [ "$RUN_EXIT" -ne 0 ] || [ -z "$ACCURACY" ]; then
+    echo "$OUTPUT" | tail -20
+    echo ""
+    echo -e "${RED}❌ Benchmark did not finish. Nothing was added to $LOG_FILE.${NC}"
+    echo -e "   Full output: $LOG_FILENAME"
+    echo -e "   Resume with: RUN_ID=$RUN_ID ANSWER_MODEL=$ANSWER_MODEL JUDGE_MODEL=$JUDGE_MODEL ./run.sh $LIMIT $WAIT_FOR_SEARCH $SHOW_PASSED"
+    exit 1
+fi
+
 # Default to "-" if empty
 ACCURACY=${ACCURACY:-"-"}
 HIT_AT_K=${HIT_AT_K:-"-"}
@@ -191,18 +221,10 @@ NDCG=${NDCG:-"-"}
 LATENCY_MEAN=${LATENCY_MEAN:-"-"}
 
 # =============================================================================
-# Save Full Log
-# =============================================================================
-
-mkdir -p "$LOGS_DIR"
-LOG_FILENAME="$LOGS_DIR/benchmark_${SAFE_TIMESTAMP}.txt"
-echo "$OUTPUT" > "$LOG_FILENAME"
-
-# =============================================================================
 # Log to History File
 # =============================================================================
 
-echo "| $TIMESTAMP | $USER | \`$BRANCH\` | \`$COMMIT\` | $LIMIT | $ACCURACY | $HIT_AT_K | $PRECISION | $RECALL | $F1 | $MRR | $NDCG | ${LATENCY_MEAN}ms | [View]($LOG_FILENAME) |" >> "$LOG_FILE"
+echo "| $TIMESTAMP | $USER | \`$BRANCH\` | \`$COMMIT\` | $LIMIT | $ANSWER_MODEL | $JUDGE_MODEL | $ACCURACY | $HIT_AT_K | $PRECISION | $RECALL | $F1 | $MRR | $NDCG | ${LATENCY_MEAN}ms | [View]($LOG_FILENAME) |" >> "$LOG_FILE"
 
 # =============================================================================
 # Print Summary

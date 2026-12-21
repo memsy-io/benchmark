@@ -1,5 +1,6 @@
 # Cloned at runtime by setup.sh — do not commit
 memorybench/
+memorybench-old/
 
 # Local secrets
 .env
@@ -8,6 +9,7 @@ memorybench/
 
 # Runtime artifacts
 benchmark_logs/
+BENCHMARK_HISTORY*.md
 node_modules/
 
 # OS / editor
