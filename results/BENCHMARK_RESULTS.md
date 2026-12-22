@@ -225,6 +225,14 @@ Summary of full-suite (1540 questions) LoCoMo runs preserved under `history/`. J
 - **luna (k=10, fresh ingest): 91.23% (1405/1540)**, with `gpt-6-luna` for extraction, answering and judging. The answerer and judge differ from every other run here, so **the gap to `em0q` cannot be credited to extraction or retrieval.** That gap is also not significant (paired McNemar over the 1539 shared question IDs: 63 / 61, p = 0.93). The gain over `cdyi` is (104 / 68, p = 0.0074). 95% Wilson CI [89.72%, 92.55%]. Open-domain is 66.67%, the lowest of any run.
   - **Memory pipeline changes:** extraction is locked to the source language, and the extraction prompt drops its minimum memory length and forbids statements about missing details.
   - **Answer prompt changes (`adapter/prompts.ts`):** each memory shows separate `event:` and `said:` dates, and source lines are in date order with the date they were said. The judge prompt is unchanged.
+  - **Settings to reproduce:** these differ from the defaults, so set them explicitly.
+
+    | Setting | This run | Default |
+    | --- | --- | --- |
+    | `--judge` / `--answering-model` | `gpt-6-luna` | `gpt-4.1-mini` (hardcoded in `run.sh`) |
+    | `MEMSY_EXTRACTION_MODEL` | `gpt-6-luna` | — |
+
+    Reranking was on (`MEMSY_USE_RERANKING=true`), with k=10 and a search threshold of 0.3. MemoryBench also needs a `gpt-6-luna` entry in `src/utils/models.ts`.
 
 ## How to add a run
 
