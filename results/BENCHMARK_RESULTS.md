@@ -1,8 +1,8 @@
 # Memsy LoCoMo Benchmark Results
 
-Summary of full-suite (1540 questions) LoCoMo runs preserved under `history/`. Judge and answerer both `gpt-4.1-mini`. `k` differs per run (see table).
+Summary of full-suite (1540 questions) LoCoMo runs preserved under `history/`. Judge and answerer both `gpt-4.1-mini`, except `luna`, which uses `gpt-6-luna` for both. `k` differs per run (see table).
 
-> **Category labels corrected on 2026-11-23.** Every run below came from a memorybench clone that labelled LoCoMo's categories 1–4 one place off. The tables here use the correct names; each raw `report.json` keeps the label it was written with:
+> **Category labels corrected on 2026-11-23.** Every run below except `luna` came from a memorybench clone that labelled LoCoMo's categories 1–4 one place off. The tables here use the correct names; each raw `report.json` keeps the label it was written with:
 >
 > | LoCoMo category | Questions | Label in `report.json` | Correct label |
 > | ---: | ---: | --- | --- |
@@ -26,8 +26,9 @@ Summary of full-suite (1540 questions) LoCoMo runs preserved under `history/`. J
 | [memsy-locomo-20260627-9984](history/memsy-locomo-20260627-9984/report.json) | 2026-06-27 01:24 | 25 | **90.84%** | 1399 / 1540 | — | — | — | 91% / 1831ms / 2412tok | 2412 |
 | [memsy-locomo-20260909-py2k](history/memsy-locomo-20260909-py2k/report.json) | 2026-09-09 18:25 | 10 | **90.19%** | 1389 / 1540 | 95.52% | 0.8937 | 0.8864 | 90% / 1867ms / 942tok | 942 |
 | [memsy-locomo-20261028-em0q](history/memsy-locomo-20261028-em0q/report.json) | 2026-10-28 06:49 | 10 | **91.10%** | 1403 / 1540 | 96.04% | 0.9028 | 0.8923 | 91% / 1478ms / 892tok | 892 |
+| [luna](history/memsy-locomo-20261222-lang-lock-optional-lang-updated-labels-rerank-presevelang/report.json) (`memsy-locomo-20261222-lang-lock-optional-lang-updated-labels-rerank-presevelang`) | 2026-12-22 06:56 | 10 | 91.23% | 1405 / 1540 | 98.18% | 0.9156 | 0.9026 | 91% / 1960ms / 1011tok | 1011 |
 
-`2n68` reused `mzao`'s ingestion (`dataSourceRunId: memsy-locomo-20260428-mzao`). `rik3` reused `1ksp`'s ingestion (`dataSourceRunId: memsy-locomo-20260505-1ksp`). `9984` reused `ho8o`'s ingestion (`dataSourceRunId: memsy-locomo-20260626-ho8o`). Hit@10 / MRR / nDCG are omitted for all k>10 runs; see the per-k retrieval tables below. `ho8o` ran over 1539 questions (one question skipped during ingest). `py2k` and `em0q` are fresh ingests (`dataSourceRunId` is self).
+`2n68` reused `mzao`'s ingestion (`dataSourceRunId: memsy-locomo-20260428-mzao`). `rik3` reused `1ksp`'s ingestion (`dataSourceRunId: memsy-locomo-20260505-1ksp`). `9984` reused `ho8o`'s ingestion (`dataSourceRunId: memsy-locomo-20260626-ho8o`). Hit@10 / MRR / nDCG are omitted for all k>10 runs; see the per-k retrieval tables below. `ho8o` ran over 1539 questions (one question skipped during ingest). `py2k`, `em0q` and `luna` are fresh ingests (`dataSourceRunId` is self).
 
 > **Metric caveat — `Recall@K` is hit-rate, and true recall is not recoverable.** `recallAtK` is byte-identical to `hitAtK` at every level in every report. The reason is that the harness never records a partial retrieval: across 6,160 questions (em0q, py2k, cdyi, 9984), `relevantRetrieved` is *always* either `0` or exactly `totalRelevant` — not once in between. With gold sets averaging 3.4 memories at k=10, all-or-nothing retrieval 100% of the time is not plausible real behavior, so `relevantRetrieved` is very likely derived from the hit flag rather than counted. Read the `Recall@K` columns as hit-rate; true recall cannot be computed from these artifacts, including from the raw counts.
 >
@@ -54,6 +55,7 @@ Summary of full-suite (1540 questions) LoCoMo runs preserved under `history/`. J
 | mzao (k=10) | 83.18% (267) | 72.92% (70) | 87.59% (247) | 90.25% (759) |
 | py2k (k=10) | 88.47% (284) | 76.04% (73) | 90.07% (254) | 92.51% (778) |
 | em0q (k=10) | 89.72% (288) | 77.08% (74) | 90.43% (255) | **93.46% (786)** |
+| luna (k=10, `gpt-6-luna`) | 92.21% (296) | 66.67% (64) | 92.20% (260) | 93.34% (785) |
 | 2n68 (k=20) | 81.62% (262) | **79.17% (76)** | **89.72% (253)** | 92.39% (777) |
 | 1ksp (k=20) | 83.49% (268) | 73.96% (71) | 87.94% (248) | 90.84% (764) |
 | rik3 (k=20) | 84.11% (270) | 76.04% (73) | 86.88% (245) | **91.44% (769)** |
@@ -68,6 +70,7 @@ Summary of full-suite (1540 questions) LoCoMo runs preserved under `history/`. J
 | mzao | 95.02% | 82.29% | 98.94% | 95.01% |
 | py2k | 95.33% | 80.21% | 98.23% | 96.43% |
 | em0q | 96.57% | 83.33% | 97.16% | 96.91% |
+| luna | 98.75% | 88.54% | 99.65% | 98.57% |
 
 ### py2k (full detail)
 
@@ -88,6 +91,16 @@ Summary of full-suite (1540 questions) LoCoMo runs preserved under `history/`. J
 | F1@10 | 37.50% | 52.30% | 63.02% | 43.82% | 46.55% |
 | MRR | 0.910 | 0.772 | 0.906 | 0.914 | 0.903 |
 | NDCG | 0.901 | 0.776 | 0.895 | 0.901 | 0.892 |
+
+### luna (full detail)
+
+| Metric | temporal | open-domain | multi-hop | single-hop | overall |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Recall@10 | 98.75% | 88.54% | 99.65% | 98.57% | 98.18% |
+| Precision@10 | 32.87% | 48.23% | 60.13% | 37.80% | 41.51% |
+| F1@10 | 46.60% | 57.25% | 70.98% | 51.20% | 54.24% |
+| MRR | 0.937 | 0.784 | 0.918 | 0.922 | 0.916 |
+| NDCG | 0.915 | 0.784 | 0.915 | 0.907 | 0.903 |
 
 `cdyi` and `mzao` predate per-type Precision/F1/MRR/NDCG reporting, hence the single-row entries above.
 
@@ -148,6 +161,7 @@ Summary of full-suite (1540 questions) LoCoMo runs preserved under `history/`. J
 | 9984 | 1631 / 3429 | 12715 / 17473 | 15438 / 25948 | 31526 / 60146 |
 | py2k | 1836 / 2466 | 4389 / 7921 | 3549 / 6511 | 10254 / 15603 |
 | em0q | 1397 / 2235 | 3048 / 4927 | 2821 / 5037 | 7579 / 11900 |
+| luna | 1804 / 3458 | 3002 / 4905 | 4015 / 6384 | 9402 / 14447 |
 
 ## Token usage
 
@@ -162,6 +176,7 @@ Summary of full-suite (1540 questions) LoCoMo runs preserved under `history/`. J
 | 9984 | 6,625,280 | 4302 | 1890 | 2412 |
 | py2k | 3,930,316 | 2552 | 1610 | 942 |
 | em0q | 3,852,624 | 2502 | 1610 | 892 |
+| luna | 4,160,316 | 2702 | 1691 | 1011 |
 
 ## Observations
 
@@ -207,6 +222,9 @@ Summary of full-suite (1540 questions) LoCoMo runs preserved under `history/`. J
 - **Efficiency at constant context cost (the defensible claim):** `mzao` already ran at 966 avg context tokens in April, so py2k's 942 is not a new reduction. What is new is the accuracy at that budget: **87.21% → 90.19% (+2.98 pts, p = 0.0008) at ~950 context tokens.** Holding cost constant, this is both significant and free of the variance objection above. For reference, py2k also beats 88.83% at 1597 tok (`2n68`, k=20) and 87.73% at 1764 tok (`1ksp`, k=20). `em0q` holds this at 892 tokens: 87.21% → 91.10% vs `mzao` (+3.89 pts, p < 0.0001), and it matches `9984`'s k=25 accuracy (p = 0.78) on 37% of its context (892 vs 2412 tokens).
 - **Open-domain on py2k:** best open-domain of any k=10 run (76.04%) *until `em0q` (77.08%)*, *despite* the worst open-domain Hit@10 (80.21% vs 84.38% for `cdyi`) and the worst open-domain MRR (0.726). Open-domain (96 questions) is the weakest category in every run regardless of k; temporal (321 questions) ranges from 81.62% to 90.34%.
 - **em0q (k=10, fresh ingest): 91.10% (1403/1540)** — the highest point estimate of any run at any k, on 892 avg context tokens. Same k, answerer, judge and base prompt size (1610 tok) as py2k. Every category moved up vs py2k: temporal +1.25, open-domain +1.04 (best k=10 open-domain at 77.08%), multi-hop +0.36, single-hop +0.95 pts (93.46%, best of any run). Search latency fell from 1836 to 1397 ms median. The Cohere reranker was applied on every query (`reranker_used` is true on all results), so no part of the run fell back to unreranked search.
+- **luna (k=10, fresh ingest): 91.23% (1405/1540)**, with `gpt-6-luna` for extraction, answering and judging. The answerer and judge differ from every other run here, so **the gap to `em0q` cannot be credited to extraction or retrieval.** That gap is also not significant (paired McNemar over the 1539 shared question IDs: 63 / 61, p = 0.93). The gain over `cdyi` is (104 / 68, p = 0.0074). 95% Wilson CI [89.72%, 92.55%]. Open-domain is 66.67%, the lowest of any run.
+  - **Memory pipeline changes:** extraction is locked to the source language, and the extraction prompt drops its minimum memory length and forbids statements about missing details.
+  - **Answer prompt changes (`adapter/prompts.ts`):** each memory shows separate `event:` and `said:` dates, and source lines are in date order with the date they were said. The judge prompt is unchanged.
 
 ## How to add a run
 

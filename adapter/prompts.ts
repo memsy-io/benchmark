@@ -11,12 +11,29 @@ function humanDate(iso?: string): string | null {
   if (!iso) return null;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return null;
+  // UTC: memsy stores event dates as midnight UTC, so a local timezone west of
+  // UTC would print the previous day.
   return d.toLocaleDateString("en-US", {
     weekday: "long",
     year: "numeric",
     month: "long",
     day: "numeric",
+    timeZone: "UTC",
   });
+}
+
+/**
+ * Date label for one memory. "event" is when it happened (effective_from, set by
+ * extraction for dated events); "said" is when it came up in the conversation
+ * (observed_at). Shown separately so the model never mistakes one for the other.
+ */
+function memoryDateLabel(effectiveFrom?: string, observedAt?: string): string {
+  const event = humanDate(effectiveFrom);
+  const said = humanDate(observedAt);
+  const parts: string[] = [];
+  if (event) parts.push(`event: ${event}`);
+  if (said) parts.push(`said: ${said}`);
+  return parts.length > 0 ? parts.join(" · ") : "date unknown";
 }
 
 export const MEMSY_PROMPTS: ProviderPrompts = {
@@ -61,9 +78,8 @@ export const MEMSY_PROMPTS: ProviderPrompts = {
     // about timelines without losing the relevance signal from the reranker.
     const formattedMemories = atomicMemories
       .map((m, i) => {
-        const iso = m.metadata?.effective_from || m.metadata?.observed_at;
-        const display = humanDate(iso) || iso || "unknown date";
-        return `[${i + 1}] (${display})\n${m.content}`;
+        const label = memoryDateLabel(m.metadata?.effective_from, m.metadata?.observed_at);
+        return `[${i + 1}] (${label})\n${m.content}`;
       })
       .join("\n\n");
 
@@ -88,11 +104,13 @@ export const MEMSY_PROMPTS: ProviderPrompts = {
     }
     const conversationSection =
       sourceEventMap.size > 0
-        ? `\n\n## Conversation Context (original source text — use for verbatim phrasing and detail not captured in memories above)\n${[
+        ? `\n\n## Conversation Context (original source text, in date order, each line prefixed with the date it was said — use for verbatim phrasing and detail not captured in memories above; resolve relative phrases like "last week" against that date)\n${[
             ...sourceEventMap.values(),
           ]
+            .sort((a, b) => (a.ts || "").localeCompare(b.ts || ""))
             .map(
               (ev) =>
+                `[said: ${humanDate(ev.ts) || "date unknown"}] ` +
                 ev.content.slice(0, MAX_EVENT_CHARS) +
                 (ev.content.length > MAX_EVENT_CHARS ? "…" : ""),
             )
@@ -117,10 +135,10 @@ Think step by step, then give your final answer on a line that starts with "Answ
 1. Examine all memories and identify which ones relate to the question. A memory at position 10 or 15 is just as likely to contain the answer as one at position 1 — do not give higher weight to higher-ranked memories. The correct answer may be scattered across several memories; check every one.
 2. If the answer is directly stated in a single memory, identify it as Memory [N]. Always prefer the most specific fact available: an exact name, title, number, or precise activity beats a generic description of the same thing. If one memory says "a romantic drama" and another says "The Notebook", use "The Notebook". A single memory may contain multiple distinct facts joined by commas or "and" — check each component independently against the question.
 3. If the answer requires linking facts across memories (e.g. first find who X's friend is, then find what that person does), follow the chain step by step: state the intermediate entity, find the memory that names it, then proceed to the next fact. The intermediate entity's memory may be anywhere in the list — scan all memories for it before concluding.
-4. For date or time questions, use the "date:" field on the relevant memory to determine when the event occurred. Use an exact date where possible (e.g. "7 May 2023"). For duration questions ("how long did X last", "how many days/weeks between X and Y"), locate the start and end event memories, read their date fields, and compute the difference explicitly in your reasoning. If a memory has no "date:" field, fall back to its observed_at timestamp. For durations relative to now, compute using today's date provided above.
+4. For date or time questions, use the "event:" date in the memory's label to determine when the event occurred — it is already resolved, so do NOT shift it again for relative words ("last week", "last summer") still present in the memory text. The "said:" date is when it came up in conversation, not when it happened. If a memory has no "event:" date, read the time from its text, resolving relative phrases ("last week", "yesterday", "last summer") against its "said:" date. Use an exact date where possible (e.g. "7 May 2023"). For duration questions ("how long did X last", "how many days/weeks between X and Y"), locate the start and end event memories, read their dates, and compute the difference explicitly in your reasoning. For durations relative to now, compute using today's date provided above.
 5. **List/count rule:** For list questions ("which", "what kinds of", "what are X's …") and counting questions ("how many"), scan every memory [1] through [${atomicMemories.length}] in order and explicitly enumerate each distinct matching item before answering. Do not stop at the first match. Re-count after enumeration: the number of items in your Answer line must equal the number you listed in your reasoning.
    **Dedup rule:** Multiple memories often describe the SAME event from different perspectives (e.g. person A reacting to person B's rejection, person B receiving the same rejection). Before counting, group memories that refer to the same underlying event into ONE occurrence. Two memories about the same rejection letter = one rejection. Two memories about the same beach visit = one beach visit. Only count distinct real-world events, not distinct memory entries.
-6. **Conflict rule (same fact only):** When two memories give CONTRADICTORY information about the SAME single fact (e.g., one says "Melanie works at Company A", another says "Company B"), prefer the memory with the more recent "date:" value. Do NOT apply this when memories describe DIFFERENT events at different times — those can all be true simultaneously. CRITICAL: Never apply this to lists — lists accumulate across all memories regardless of date. If Memory [A] mentions items X and Y, and Memory [B] mentions items Y and Z, the complete answer is X, Y, and Z.
+6. **Conflict rule (same fact only):** When two memories give CONTRADICTORY information about the SAME single fact (e.g., one says "Melanie works at Company A", another says "Company B"), prefer the memory with the more recent "event:" date (or "said:" date when it has none). Do NOT apply this when memories describe DIFFERENT events at different times — those can all be true simultaneously. CRITICAL: Never apply this to lists — lists accumulate across all memories regardless of date. If Memory [A] mentions items X and Y, and Memory [B] mentions items Y and Z, the complete answer is X, Y, and Z.
    **Recency questions:** When the question asks what someone did "recently" or "most recently", scan ALL memories and find the one with the most recent event date that matches the question's subject. Recency is determined by the event date in the memory, not by the memory's position in the list. A less-specific memory dated later beats a more-specific memory dated earlier for recency questions.
    **Start-date questions:** When asked "when did X start/begin", use the date of the EARLIEST memory that describes X as ongoing, planned, or active — even if that memory uses present tense. "Jon is expanding his social media presence" dated 2023-04-03 means expansion started by April 2023.
 7. Before writing Answer:, re-read the original question. Confirm your answer directly addresses what was asked — not a related but different aspect. When you have identified multiple plausible answers and cannot determine which is definitively correct, choose the one with the most direct support from the highest-scoring (lowest-numbered) retrieved memories.

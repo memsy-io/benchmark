@@ -6,7 +6,7 @@ Memsy adapter and runner for the [MemoryBench](https://github.com/supermemoryai/
 
 ## Results
 
-Evaluated on the full **LoCoMo** dataset (1,540 questions). Judge and answerer: `gpt-4.1-mini`.
+Evaluated on the full **LoCoMo** dataset (1,540 questions). Judge and answerer: `gpt-4.1-mini` except where marked.
 
 | Run | k | Accuracy | Hit@10 | MRR |
 |-----|--:|--------:|-------:|----:|
@@ -17,6 +17,9 @@ Evaluated on the full **LoCoMo** dataset (1,540 questions). Judge and answerer: 
 | [rik3](results/history/memsy-locomo-20260505-rik3/report.json) | 20 | 88.12% | — | — |
 | [ho8o](results/history/memsy-locomo-20260626-ho8o/report.json) | 20 | 88.82% | — | — |
 | [9984](results/history/memsy-locomo-20260627-9984/report.json) | 25 | 90.84% | — | — |
+| [luna](results/history/memsy-locomo-20261222-lang-lock-optional-lang-updated-labels-rerank-presevelang/report.json) † | 10 | 91.23% | 98.18% | 0.9156 |
+
+† Answerer and judge: `gpt-6-luna`. Not directly comparable with the `gpt-4.1-mini` runs.
 
 Full breakdown by question type, retrieval quality, and latency: [results/BENCHMARK_RESULTS.md](results/BENCHMARK_RESULTS.md).
 
