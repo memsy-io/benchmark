@@ -1,0 +1,12 @@
+diff --git a/src/benchmarks/locomo/index.ts b/src/benchmarks/locomo/index.ts
+index 7b8c86c..5dffaea 100644
+--- a/src/benchmarks/locomo/index.ts
++++ b/src/benchmarks/locomo/index.ts
+@@ -119,6 +119,7 @@ export class LoCoMoBenchmark implements Benchmark {
+ 
+       for (let i = 0; i < item.qa.length; i++) {
+         const qa = item.qa[i]
++        if (qa.category === 5) continue // adversarial (unanswerable) excluded
+         const questionId = `${item.sample_id}-q${i}`
+ 
+         const questionType = CATEGORY_TO_TYPE[qa.category]

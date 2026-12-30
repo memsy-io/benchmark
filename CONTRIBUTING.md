@@ -14,7 +14,7 @@ This repo ships only the Memsy-specific layer on top of the upstream
 | `results/` | Saved benchmark runs and history |
 | `setup.sh` | One-time setup: clones MemoryBench, injects adapter, applies patches |
 | `run.sh` | Benchmark runner with result logging |
-| `update_patches.sh` | Regenerates `patches/` from a working `memorybench/` checkout |
+| `tests/` | Adapter tests, no API keys needed (`bun test ./tests/`) |
 
 Improvements to MemoryBench itself belong upstream at
 [supermemoryai/memorybench](https://github.com/supermemoryai/memorybench).
@@ -33,7 +33,7 @@ See [BENCHMARKING.md](BENCHMARKING.md) for the full guide.
 ## Adding or updating a patch
 
 1. Make your changes inside the `memorybench/` working directory.
-2. Run `./update_patches.sh` to regenerate `patches/` from the diff.
+2. Save your edit as a new patch: see "Changing a patch" in [BENCHMARKING.md](BENCHMARKING.md#changing-a-patch).
 3. Verify `./setup.sh` applies cleanly on a fresh clone: `rm -rf memorybench && ./setup.sh`.
 4. Open a PR with the updated `patches/` files and a description of what changed and why.
 

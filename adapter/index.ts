@@ -22,6 +22,8 @@
  */
 
 import { createHash } from "crypto";
+import { existsSync, readFileSync } from "fs";
+import { join } from "path";
 import type {
   Provider,
   ProviderConfig,
@@ -68,11 +70,15 @@ interface MemsySearchResponse {
 }
 
 interface MemsyStatusResponse {
-  completedIds: string[];
-  failedIds: string[];
-  pendingIds: string[];
-  total: number;
+  completed_ids: string[];
+  failed_ids: string[];
+  pending_ids: string[];
+  /** Ids core has no record of. Not repeated in pending_ids. */
+  unknown_ids?: string[];
 }
+
+// Core caps /status at 500 event_ids per call (memsy/http/schemas.py StatusRequest).
+const STATUS_BATCH = 500;
 
 // ============================================================
 // Helpers
@@ -111,21 +117,67 @@ function deterministicEventId(
 }
 
 /**
- * Extract the conversation-level ID from a session ID.
- * Session IDs follow the pattern "<sample_id>-session_<N>" (e.g. "conv-26-session_4").
- * This strips the "-session_N" suffix to yield the conversation scope (e.g. "conv-26").
- */
-function conversationIdFromSessionId(sessionId: string): string {
-  return sessionId.replace(/-session_\d+$/, "") || sessionId;
-}
-
-/**
- * Extract the conversation-level ID from a containerTag.
- * containerTag = "<questionId>-<runId>" where questionId = "<sample_id>-q<N>".
- * Strip "-q<N>..." to get the sample_id (e.g. "conv-26-q5-abc" → "conv-26").
+ * The conversation a containerTag ("<questionId>-<runId>") belongs to. Ingest and
+ * search both take actor_id from here, so they always agree.
+ *
+ * LoCoMo asks many questions about one conversation ("conv-26-q5-<runId>"), so
+ * "-q<N>..." is stripped and they share "conv-26". In the other benchmarks each
+ * question has its own sessions, so the whole tag is the scope.
  */
 function conversationIdFromContainerTag(containerTag: string): string {
   return containerTag.replace(/-q\d+.*$/, "") || containerTag;
+}
+
+type ImageEntry = { blip_caption: string; speaker: string } | null;
+
+// Same path the LoCoMo loader reads (benchmarks/locomo/index.ts DEFAULT_DATA_PATH).
+const LOCOMO_DATA_PATH =
+  process.env.LOCOMO_DATA_PATH || "./data/benchmarks/locomo/locomo10.json";
+
+let locomoImagesCache: Map<string, ImageEntry[]> | null = null;
+
+/**
+ * Image captions per LoCoMo session, keyed by sessionId ("<sample_id>-session_<N>")
+ * and aligned by index with the session's messages.
+ *
+ * The LoCoMo loader maps each turn to {role, content, speaker} and drops
+ * `blip_caption`, so sessions arrive without `metadata.message_images` and
+ * every image detail ("a painting of a sunset with a palm tree") is lost before
+ * ingest. Read the captions from the dataset file the loader already downloaded.
+ * The loader keeps message order 1:1, so turn N here is message N there.
+ *
+ * Empty map when the file is absent (non-LoCoMo runs) — lookups then miss and
+ * ingest is unchanged.
+ */
+function locomoImagesBySession(): Map<string, ImageEntry[]> {
+  if (locomoImagesCache) return locomoImagesCache;
+  const fullPath = join(process.cwd(), LOCOMO_DATA_PATH);
+  // Not cached: in a long-lived process (the UI) the file may be downloaded later.
+  if (!existsSync(fullPath)) return new Map();
+
+  const items = JSON.parse(readFileSync(fullPath, "utf8")) as Array<{
+    sample_id: string;
+    conversation: Record<string, unknown>;
+  }>;
+  const bySession = new Map<string, ImageEntry[]>();
+  for (const item of items) {
+    for (const [key, turns] of Object.entries(item.conversation)) {
+      if (!/^session_\d+$/.test(key) || !Array.isArray(turns)) continue;
+      const images = (
+        turns as Array<{ speaker: string; blip_caption?: string }>
+      ).map((t) =>
+        t.blip_caption
+          ? { blip_caption: t.blip_caption, speaker: t.speaker }
+          : null,
+      );
+      if (images.some((i) => i !== null)) {
+        bySession.set(`${item.sample_id}-${key}`, images);
+      }
+    }
+  }
+  logger.info(`Loaded LoCoMo image captions for ${bySession.size} sessions`);
+  locomoImagesCache = bySession;
+  return bySession;
 }
 
 /**
@@ -144,16 +196,22 @@ function conversationIdFromContainerTag(containerTag: string): string {
 function sessionToMessages(
   session: UnifiedSession,
   orgId: string,
+  convId: string,
 ): MemsyEventPayload[] {
-  const rawDate =
-    (session.metadata?.date as string | undefined) ?? new Date().toISOString();
-  const baseTs = new Date(rawDate).getTime();
   const sessionId = session.sessionId ?? "";
-  const convId = conversationIdFromSessionId(sessionId);
+  // Events carry the session's own date. A missing or unparseable one stops the
+  // run: falling back to now would date the memories to the run day, and every
+  // time question about them would then be wrong for a reason the score hides.
+  const rawDate = session.metadata?.date as string | undefined;
+  const baseTs = rawDate ? new Date(rawDate).getTime() : NaN;
+  if (Number.isNaN(baseTs)) {
+    throw new Error(`Session ${sessionId} has no usable date (got ${JSON.stringify(rawDate)})`);
+  }
 
-  type ImageEntry = { blip_caption: string; speaker: string } | null;
   const messageImages =
-    (session.metadata?.message_images as ImageEntry[] | undefined) ?? [];
+    (session.metadata?.message_images as ImageEntry[] | undefined) ??
+    locomoImagesBySession().get(sessionId) ??
+    [];
 
   const meta: Record<string, string> = {};
   if (session.metadata?.speakerA)
@@ -206,6 +264,14 @@ export class MemsyProvider implements Provider {
     default: 50,
     search: 10,
   };
+  /**
+   * Wait before retrying an unreranked search. Core turns reranking off for 30 s
+   * after 3 timeouts in a row (MEMSY_RERANK_TIMEOUT_BREAKER_COOLDOWN_SECS), so a
+   * sooner retry would meet the same state.
+   */
+  rerankRetryMs = 35_000;
+  /** How long an event may stay unknown to core before the run stops. */
+  unknownEventsTimeoutMs = 60_000;
   private baseUrl: string = "";
   private apiKey: string = "";
   /** Event IDs we've already sent this run; skip them on subsequent ingest calls. */
@@ -242,10 +308,11 @@ export class MemsyProvider implements Provider {
     options: IngestOptions,
   ): Promise<IngestResult> {
     const orgId = getRunScopedOrgId(options.containerTag);
+    const convId = conversationIdFromContainerTag(options.containerTag);
 
     // One event per message (production model)
     const allEvents: MemsyEventPayload[] = sessions.flatMap((session) =>
-      sessionToMessages(session, orgId),
+      sessionToMessages(session, orgId, convId),
     );
 
     // Deduplicate: skip message events already sent this run
@@ -302,42 +369,86 @@ export class MemsyProvider implements Provider {
 
     const total = result.documentIds.length;
     let backoffMs = 1000;
+    let unknownSince: number | null = null;
 
     onProgress?.({ completedIds: [], failedIds: [], total });
 
     while (true) {
-      const response = await fetch(`${this.baseUrl}/status`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${this.apiKey}`,
-        },
-        body: JSON.stringify({
-          event_ids: result.documentIds,
-          containerTag,
-        }),
-      });
+      const status: MemsyStatusResponse = {
+        completed_ids: [],
+        failed_ids: [],
+        pending_ids: [],
+      };
+      const unknownIds: string[] = [];
+      let retry = false;
+      for (let i = 0; i < total && !retry; i += STATUS_BATCH) {
+        let response: Response;
+        let part: MemsyStatusResponse | null = null;
+        try {
+          response = await fetch(`${this.baseUrl}/status`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${this.apiKey}`,
+            },
+            body: JSON.stringify({
+              event_ids: result.documentIds.slice(i, i + STATUS_BATCH),
+            }),
+          });
+          if (response.ok) part = (await response.json()) as MemsyStatusResponse;
+        } catch (e) {
+          // Dropped socket (e.g. keep-alive race with uvicorn): poll again.
+          logger.warn(`Status check network error: ${e}`);
+          retry = true;
+          break;
+        }
+        if (response.status >= 400 && response.status < 500) {
+          // A 4xx won't fix itself; fail instead of polling forever.
+          throw new Error(
+            `Status check failed: ${response.status} ${await response.text()}`,
+          );
+        }
+        if (!part) {
+          logger.warn(`Status check failed: ${response.status}`);
+          retry = true;
+          break;
+        }
+        status.completed_ids.push(...part.completed_ids);
+        status.failed_ids.push(...part.failed_ids);
+        status.pending_ids.push(...part.pending_ids);
+        unknownIds.push(...(part.unknown_ids ?? []));
+      }
 
-      if (!response.ok) {
-        logger.warn(`Status check failed: ${response.status}`);
+      if (retry) {
         await new Promise((r) => setTimeout(r, backoffMs));
         backoffMs = Math.min(backoffMs * 1.5, 10000);
         continue;
       }
 
-      const status = (await response.json()) as MemsyStatusResponse;
-
       onProgress?.({
-        completedIds: status.completedIds,
-        failedIds: status.failedIds,
+        completedIds: status.completed_ids,
+        failedIds: status.failed_ids,
         total,
       });
 
-      if (status.pendingIds.length === 0) {
-        if (status.failedIds.length > 0) {
-          logger.warn(`${status.failedIds.length} documents failed indexing`);
+      // Scoring without these memories would blame search for an ingest problem.
+      if (status.failed_ids.length > 0) {
+        throw new Error(
+          `${status.failed_ids.length} of ${total} events failed to index (e.g. ${status.failed_ids[0]}). ` +
+            "Check memsy-core's logs, clear its data and start a new run.",
+        );
+      }
+
+      if (unknownIds.length === 0) {
+        unknownSince = null;
+        if (status.pending_ids.length === 0) return;
+      } else {
+        unknownSince ??= Date.now();
+        if (Date.now() - unknownSince >= this.unknownEventsTimeoutMs) {
+          throw new Error(
+            `Memsy has no record of ${unknownIds.length} of ${total} ingested events (e.g. ${unknownIds[0]}).`,
+          );
         }
-        return;
       }
 
       await new Promise((r) => setTimeout(r, backoffMs));
@@ -345,7 +456,35 @@ export class MemsyProvider implements Provider {
     }
   }
 
+  /**
+   * Benchmark scores need reranked results. A rerank that times out (or a
+   * tripped breaker, or no reranker configured) silently falls back to fused
+   * scores, so an unreranked search is tried once more after rerankRetryMs and
+   * then throws, which stops the run. Resume it with the same run ID.
+   */
   async search(query: string, options: SearchOptions): Promise<unknown[]> {
+    for (let attempt = 1; ; attempt++) {
+      const results = await this.searchOnce(query, options);
+      if (results.length === 0 || results.some((r) => r.metadata?.reranker_used === true)) {
+        return results;
+      }
+      if (attempt === 2) {
+        throw new Error(
+          "Search returned without reranking twice. Start memsy-core with COHERE_API_KEY " +
+            "and MEMSY_RERANK_TIMEOUT_SECS=5 (see README).",
+        );
+      }
+      logger.warn(
+        `Search returned without reranking; retrying once in ${this.rerankRetryMs / 1000}s.`,
+      );
+      await new Promise((r) => setTimeout(r, this.rerankRetryMs));
+    }
+  }
+
+  private async searchOnce(
+    query: string,
+    options: SearchOptions,
+  ): Promise<MemsySearchResponse["results"]> {
     const convId = conversationIdFromContainerTag(options.containerTag);
 
     const response = await fetch(`${this.baseUrl}/search`, {
